@@ -1,0 +1,38 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.aitole-kz/aitole-mcp",
+  "title": "Aitole (Kaspi Pay)",
+  "description": "Accept Kaspi Pay in Kazakhstan: QR codes, invoices, payment links, subscriptions, refunds.",
+  "websiteUrl": "https://aitole.kz/docs/",
+  "repository": {
+    "url": "https://github.com/aitole-kz/aitole-mcp",
+    "source": "github"
+  },
+  "version": "0.1.0",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "aitole-mcp",
+      "version": "0.1.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "AITOLE_API_KEY",
+          "description": "Aitole API key: sk_test_... for the sandbox, sk_live_... for real payments",
+          "isRequired": true,
+          "isSecret": true,
+          "format": "string"
+        },
+        {
+          "name": "AITOLE_BASE_URL",
+          "description": "API base URL (default https://api.aitole.kz)",
+          "isRequired": false,
+          "isSecret": false,
+          "format": "string"
+        }
+      ]
+    }
+  ]
+}

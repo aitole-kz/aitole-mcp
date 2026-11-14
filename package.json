@@ -1,0 +1,44 @@
+{
+  "name": "aitole-mcp",
+  "version": "0.1.0",
+  "mcpName": "io.github.aitole-kz/aitole-mcp",
+  "description": "MCP server for the Aitole payments API: accept Kaspi Pay (Kazakhstan) via QR codes, invoices, payment links and recurring invoices from an AI assistant.",
+  "type": "module",
+  "bin": {
+    "aitole-mcp": "src/index.js"
+  },
+  "main": "src/server.js",
+  "files": [
+    "src",
+    "server.json",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "aitole",
+    "kaspi",
+    "kaspi-pay",
+    "payments",
+    "kazakhstan"
+  ],
+  "homepage": "https://aitole.kz/docs/",
+  "license": "MIT",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "zod": "^4.6.7"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/aitole-kz/aitole-mcp.git"
+  },
+  "author": "Aitole"
+}
