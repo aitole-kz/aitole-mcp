@@ -63,14 +63,13 @@ claude mcp add aitole --env AITOLE_API_KEY=sk_test_... -- npx -y aitole-mcp
 }
 ```
 
-### Из исходников
+### Локально, без npx
 
 ```bash
-git clone https://github.com/aitole-kz/aitole-mcp.git
-cd aitole-mcp && npm install && npm test
+npm install -g aitole-mcp
 ```
 
-В конфиге клиента вместо `npx -y aitole-mcp` укажите `node /полный/путь/aitole-mcp/src/index.js`.
+В конфиге клиента вместо `npx -y aitole-mcp` укажите команду `aitole-mcp`.
 
 ## Переменные окружения
 
