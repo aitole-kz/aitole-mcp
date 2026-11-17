@@ -2,8 +2,8 @@
 
 MCP-сервер для [Aitole API](https://aitole.kz/docs/): приём Kaspi Pay из ИИ-ассистента.
 Claude, Cursor и другие MCP-клиенты получают инструменты, чтобы выставить QR или счёт
-на телефон, создать постоянную ссылку на оплату или регулярный счёт, проверить статус,
-посмотреть журнал событий и сделать возврат.
+на телефон, создать постоянную ссылку на оплату или регулярный счёт, изменить, отключить
+или поставить их на паузу, проверить статус, посмотреть журнал событий и сделать возврат.
 
 Aitole — REST API поверх аккаунта мерчанта в Kaspi Pay. Все суммы — целые тенге,
 телефон — в формате E.164 (`+77001234567`). Оплата подтверждена только статусом
@@ -84,8 +84,11 @@ cd aitole-mcp && npm install && npm test
 
 ## Инструменты
 
+Всего 24 инструмента — те же, что у удалённого сервера `https://api.aitole.kz/mcp`.
+
 | инструмент | что делает |
 |---|---|
+| `account_status` | с чего начать: песочница или боевой ключ, тариф и расход, подключена ли касса Kaspi |
 | `create_qr` | QR Kaspi на сумму; ссылка `qr_token` живёт около 5 минут |
 | `create_invoice` | счёт на номер телефона, клиент оплачивает в приложении Kaspi |
 | `get_operation` | операция по id и её статус |
@@ -94,8 +97,15 @@ cd aitole-mcp && npm install && npm test
 | `refund` | **двигает деньги, необратимо:** полный или частичный возврат |
 | `create_payment_link` | постоянная ссылка `aitole.kz/pay/<адрес>` |
 | `list_payment_links` | ссылки со статистикой `paid_count` / `paid_total` |
+| `get_payment_link` | одна ссылка по id со статистикой |
+| `update_payment_link` | изменить ссылку или отключить её (`status: "disabled"`) и включить обратно |
 | `create_subscription` | регулярный счёт: счёт уходит клиенту по расписанию |
 | `list_subscriptions` | список регулярных счетов |
+| `get_subscription` | один регулярный счёт по id: статус, расписание, `next_billing_at` |
+| `list_subscription_invoices` | счета, которые выставил регулярный счёт, и их статусы |
+| `update_subscription` | изменить сумму будущих счетов, описание, время, имя или `metadata` |
+| `pause_subscription` | поставить на паузу: новые счета не уходят до возобновления |
+| `resume_subscription` | возобновить с ближайшей даты по расписанию |
 | `cancel_subscription` | **необратимо:** отменить регулярный счёт |
 | `list_events` | журнал событий (`payment.paid` и другие) |
 | `sandbox_pay` | песочница: клиент оплатил |
@@ -106,11 +116,14 @@ cd aitole-mcp && npm install && npm test
 Как сервер ведёт себя с деньгами:
 
 - `Idempotency-Key` для `create_qr`, `create_invoice`, `create_subscription`, `refund`,
-  `cancel_operation` и `cancel_subscription` ставится сам. Передайте `idempotency_key`
+  `cancel_operation`, `cancel_subscription`, `pause_subscription` и `resume_subscription`
+  ставится сам. Передайте `idempotency_key`
   (например, номер заказа `order-1024`), и повтор вернёт тот же результат, а не второй
   счёт. Сервер добавляет к нему префикс инструмента (`mcp-qr-order-1024`), чтобы один
   номер заказа в разных инструментах не конфликтовал. Без `idempotency_key` ключ
   случайный, и повтор создаст дубль. `create_payment_link` на стороне API не идемпотентен.
+- `update_payment_link` и `update_subscription` меняют только переданные поля; вызов без
+  полей для изменения отклоняется до запроса к API.
 - Описания `refund` и `cancel_*` прямо говорят, что действие необратимо, поэтому клиент
   спрашивает подтверждение у пользователя.
 - С ключом `sk_live_…` ответы инструментов, связанных с деньгами, несут пометку о
@@ -118,6 +131,8 @@ cd aitole-mcp && npm install && npm test
 - Песочные инструменты с боевым ключом ничего не отправляют и отвечают отказом.
 - Kaspi может отказать с HTTP 200 и `status: "failed"`; сервер помечает такой ответ
   как отказ, а не успех.
+- Куда уходят вебхуки о платежах, меняет только владелец в кабинете: инструментов для
+  вебхуков нет намеренно.
 - Ошибки API приходят текстом с `code`, `category`, `request_id` и подсказкой, можно ли
   повторять.
 
@@ -137,13 +152,16 @@ Aitole — независимый сервис. Не банк, не платёж
 `aitole-mcp` is a Model Context Protocol server for the [Aitole API](https://aitole.kz/docs/),
 a REST API over a merchant's Kaspi Pay account in Kazakhstan. It gives MCP clients
 (Claude Desktop, Claude Code, Cursor and others) tools to create Kaspi QR payments,
-invoices to a phone number, permanent payment links and recurring invoices, check
-operation status, read the event log and issue refunds.
+invoices to a phone number, permanent payment links and recurring invoices (view, update,
+disable, pause and resume them), check account and operation status, read the event log
+and issue refunds. It has the same 24 tools as the remote server `https://api.aitole.kz/mcp`.
 
 - Amounts are integer tenge (KZT); phones are E.164. A payment is confirmed only by the
   operation status `paid`.
 - Test in the sandbox first with a `sk_test_…` key: no real money moves. Switch to
   `sk_live_…` only when everything works.
+- Start with `account_status`: it shows sandbox or live, the plan and usage, and whether a
+  Kaspi cashier is connected.
 - Configure with `AITOLE_API_KEY` (required) and `AITOLE_BASE_URL` (optional, defaults to
   `https://api.aitole.kz`). Run with `npx -y aitole-mcp`; config snippets are above.
 - `Idempotency-Key` is generated automatically; pass `idempotency_key` to make retries safe.

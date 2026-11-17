@@ -10,7 +10,10 @@ export const VERSION = JSON.parse(readFileSync(new URL('../package.json', import
 const INSTRUCTIONS =
   'Aitole is a REST API over a merchant\'s Kaspi Pay account (Kazakhstan). Amounts are whole tenge (integers). ' +
   'A payment is confirmed only when the operation status is "paid". Tools that refund or cancel are irreversible: ' +
-  'confirm them with the user first. With a sk_test_ key everything runs in the sandbox and no real money moves.';
+  'confirm them with the user first. With a sk_test_ key everything runs in the sandbox and no real money moves. ' +
+  'Start with account_status: it tells whether this connection is sandbox or live, the plan and usage, and whether a ' +
+  'live Kaspi cashier is connected. If the user wants real payments and Kaspi is not connected yet, walk them through ' +
+  'the steps account_status returns; never ask for their Kaspi password or SMS code.';
 
 /**
  * @param {{ apiKey: string, mode: 'test' | 'live', baseUrl: string, fetch?: typeof fetch }} cfg

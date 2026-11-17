@@ -1,6 +1,6 @@
 {
   "name": "aitole-mcp",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "mcpName": "io.github.aitole-kz/aitole-mcp",
   "description": "MCP server for the Aitole payments API: accept Kaspi Pay (Kazakhstan) via QR codes, invoices, payment links and recurring invoices from an AI assistant.",
   "type": "module",

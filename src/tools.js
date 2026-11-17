@@ -60,14 +60,80 @@ const pick = (obj, keys) => Object.fromEntries(keys.filter((k) => obj[k] !== und
 
 const READ = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true };
 const CREATE = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true };
+const UPDATE = { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true };
 const DESTRUCTIVE = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true };
+
+const DASHBOARD = 'https://aitole.kz/dashboard/';
+
+/**
+ * Hints for the agent from GET /v2/account: what works now and how to get to
+ * real payments.
+ * @param {any} data
+ * @returns {string[]}
+ */
+export function accountNotes(data) {
+  const d = data ?? {};
+  const notes = [];
+  const kaspi = d.kaspi?.connected === true;
+  if (d.key_mode === 'test') {
+    notes.push(
+      'This connection is the SANDBOX: QR codes and invoices are simulated, no real money moves. Use sandbox_pay / ' +
+        'sandbox_expire / sandbox_reject to play out what the customer does.',
+    );
+    if (kaspi) {
+      notes.push(
+        'A live Kaspi cashier is connected. For real payments the user creates a live key (sk_live_...) at ' +
+          `${DASHBOARD}keys, puts it into AITOLE_API_KEY in the MCP client config and restarts the client.`,
+      );
+    }
+  } else if (d.key_mode === 'live') {
+    notes.push('This connection is LIVE: QR codes and invoices take real money. Confirm amounts and refunds with the user.');
+  }
+  if (!kaspi) {
+    notes.push(
+      'Real payments need a Kaspi cashier connected to Aitole. Steps for the business owner (they do it themselves; ' +
+        'never ask for their Kaspi password or SMS code): 1) in the Kaspi Pay app open Сервисы → Профиль компании → ' +
+        'Сотрудники → Добавить, role "Кассир", the sales point, a SEPARATE phone number that nobody uses to log into ' +
+        `Kaspi Pay; 2) in the Aitole dashboard ${DASHBOARD}connections press "Подключить Kaspi" and enter that number; ` +
+        '3) enter the SMS code that comes to that number. Guide: https://aitole.kz/kaspi-kassir/ . After that, create a ' +
+        `live key at ${DASHBOARD}keys and put it into AITOLE_API_KEY.`,
+    );
+  }
+  return notes;
+}
+
+/**
+ * Refuses an update with no fields to change, before any request.
+ * @param {readonly string[]} fields
+ */
+function requireSome(fields) {
+  return (a) =>
+    fields.some((f) => a[f] !== undefined) ? undefined : `Nothing to change: pass at least one of ${fields.join(', ')}.`;
+}
+
+const LINK_UPDATE_FIELDS = ['title', 'amount', 'min_amount', 'max_amount', 'description', 'merchant_name', 'ask_name', 'status'];
+const SUB_UPDATE_FIELDS = ['amount', 'description', 'billing_time', 'subscriber_name', 'external_subscriber_id', 'metadata'];
 
 /**
  * Each tool: description, input shape, annotations, flags and `build(args)`
- * returning the HTTP request. `liveNote` marks tools that move or request real
- * money; `sandbox` marks tools that work only with sk_test_ keys.
+ * returning the HTTP request (GET, POST or PATCH). `liveNote` marks tools that
+ * move or request real money; `sandbox` marks tools that work only with
+ * sk_test_ keys; `validate(args)` returns an error text for argument
+ * combinations the schema cannot express, and the request is then not sent.
  */
 export const TOOLS = {
+  account_status: {
+    title: 'Account status',
+    description:
+      'Call this first. Shows whether this connection works in the sandbox (sk_test_, no real money) or live ' +
+      '(sk_live_, real money), the plan with its monthly limit and usage, and whether a live Kaspi cashier is connected. ' +
+      'If the user wants to accept real payments and Kaspi is not connected, relay the connection steps from the result.',
+    input: {},
+    annotations: READ,
+    build: () => ({ method: 'GET', path: '/v2/account' }),
+    notes: accountNotes,
+  },
+
   create_qr: {
     title: 'Create Kaspi QR payment',
     description:
@@ -259,6 +325,44 @@ export const TOOLS = {
     build: (a) => ({ method: 'GET', path: '/v2/payment-links', query: pick(a, ['status', 'limit', 'cursor']) }),
   },
 
+  get_payment_link: {
+    title: 'Get payment link',
+    description:
+      'Get one permanent payment link by id: url, title, amount settings, status (active or disabled) and stats ' +
+      'paid_count / paid_total (whole tenge, paid payments only). To see the payments themselves use list_operations.',
+    input: { payment_link_id: id('Payment link id returned by create_payment_link / list_payment_links.') },
+    annotations: READ,
+    build: (a) => ({ method: 'GET', path: `/v2/payment-links/${enc(a.payment_link_id)}` }),
+  },
+
+  update_payment_link: {
+    title: 'Update or disable payment link',
+    description:
+      'Change a permanent payment link: title, fixed amount or min/max range, description, merchant name, ask_name. ' +
+      'Set status "disabled" to stop accepting payments through it (the page then answers "not found") and ' +
+      `"active" to turn it back on; nothing is deleted. Pass only the fields to change. ${AMOUNT_RULE} ` +
+      'The slug (address) cannot be changed.',
+    input: {
+      payment_link_id: id('Payment link id.'),
+      title: z.string().min(1).max(80).optional().describe('New title.'),
+      amount: amount('New fixed amount.').optional(),
+      min_amount: amount('New minimum when the customer enters the amount.').optional(),
+      max_amount: amount('New maximum when the customer enters the amount.').optional(),
+      description: z.string().max(300).optional().describe('New description.'),
+      merchant_name: z.string().max(60).optional().describe('New merchant name shown on the page.'),
+      ask_name: z.boolean().optional().describe('Ask the customer for their name.'),
+      status: z.enum(['active', 'disabled']).optional().describe('"disabled" stops payments, "active" resumes them.'),
+    },
+    annotations: UPDATE,
+    liveNote: true,
+    validate: requireSome(LINK_UPDATE_FIELDS),
+    build: (a) => ({
+      method: 'PATCH',
+      path: `/v2/payment-links/${enc(a.payment_link_id)}`,
+      body: pick(a, LINK_UPDATE_FIELDS),
+    }),
+  },
+
   create_subscription: {
     title: 'Create recurring invoice (subscription)',
     description:
@@ -340,6 +444,89 @@ export const TOOLS = {
     },
     annotations: READ,
     build: (a) => ({ method: 'GET', path: '/v2/subscriptions', query: pick(a, ['status', 'limit', 'cursor']) }),
+  },
+
+  get_subscription: {
+    title: 'Get recurring invoice',
+    description:
+      'Get one recurring invoice (subscription) by id: status (active, paused, cancelled, expired) and status_reason, ' +
+      'amount (whole tenge), schedule, next_billing_at, cycles_paid, retry settings and a masked phone.',
+    input: { subscription_id: id('Subscription id returned by create_subscription / list_subscriptions.') },
+    annotations: READ,
+    build: (a) => ({ method: 'GET', path: `/v2/subscriptions/${enc(a.subscription_id)}` }),
+  },
+
+  list_subscription_invoices: {
+    title: 'List invoices of a recurring invoice',
+    description:
+      'List the invoices a subscription has sent, each a normal operation with its status. ' +
+      `${PAID_RULE} Use it to see which periods the customer paid and which are still pending or expired.`,
+    input: { subscription_id: id('Subscription id.') },
+    annotations: READ,
+    build: (a) => ({ method: 'GET', path: `/v2/subscriptions/${enc(a.subscription_id)}/invoices` }),
+  },
+
+  update_subscription: {
+    title: 'Update recurring invoice',
+    description:
+      'Change a recurring invoice that is not cancelled: amount of future invoices, description, billing_time, ' +
+      `subscriber_name, external_subscriber_id, metadata. Pass only the fields to change. ${AMOUNT_RULE} ` +
+      'Already sent invoices keep their amount. The phone and the period cannot be changed: cancel and create a new one.',
+    input: {
+      subscription_id: id('Subscription id.'),
+      amount: amount('New amount of each future invoice.').optional(),
+      description: z
+        .string()
+        .max(200)
+        .optional()
+        .describe('New invoice description; "{today}" is replaced by the billing date.'),
+      billing_time: z
+        .string()
+        .regex(/^\d{2}:\d{2}$/, 'HH:MM')
+        .optional()
+        .describe('New time "HH:MM" in Almaty time, 06:00-22:00.'),
+      subscriber_name: z.string().max(100).optional().describe('Customer name for your records.'),
+      external_subscriber_id: z.string().max(100).optional().describe('Id of the customer in your system.'),
+      metadata,
+    },
+    annotations: UPDATE,
+    liveNote: true,
+    validate: requireSome(SUB_UPDATE_FIELDS),
+    build: (a) => ({
+      method: 'PATCH',
+      path: `/v2/subscriptions/${enc(a.subscription_id)}`,
+      body: pick(a, SUB_UPDATE_FIELDS),
+    }),
+  },
+
+  pause_subscription: {
+    title: 'Pause recurring invoice',
+    description:
+      'Pause an active recurring invoice: no new invoices are sent until resume_subscription. An invoice already sent stays payable. ' +
+      'Reversible, unlike cancel_subscription.',
+    input: { subscription_id: id('Subscription id to pause.'), idempotency_key: idempotencyKey },
+    annotations: UPDATE,
+    liveNote: true,
+    build: (a) => ({
+      method: 'POST',
+      path: `/v2/subscriptions/${enc(a.subscription_id)}/pause`,
+      idempotencyKey: idempotencyKeyFor('subscription-pause', a.idempotency_key),
+    }),
+  },
+
+  resume_subscription: {
+    title: 'Resume recurring invoice',
+    description:
+      'Resume a paused or expired recurring invoice. Billing continues from the next scheduled date (see next_billing_at ' +
+      'in the result); periods skipped meanwhile are not billed. A cancelled or fully paid one cannot be resumed.',
+    input: { subscription_id: id('Subscription id to resume.'), idempotency_key: idempotencyKey },
+    annotations: UPDATE,
+    liveNote: true,
+    build: (a) => ({
+      method: 'POST',
+      path: `/v2/subscriptions/${enc(a.subscription_id)}/resume`,
+      idempotencyKey: idempotencyKeyFor('subscription-resume', a.idempotency_key),
+    }),
   },
 
   cancel_subscription: {
@@ -452,6 +639,8 @@ export function registerTools(server, client, { apiKey, mode }) {
       },
       async (args) => {
         if (tool.sandbox && mode !== 'test') return errorResult(SANDBOX_REFUSAL, apiKey);
+        const invalid = tool.validate?.(args ?? {});
+        if (invalid !== undefined) return errorResult(invalid, apiKey);
         const { method, path, ...opts } = tool.build(args ?? {});
         try {
           const data = await client.request(method, path, opts);

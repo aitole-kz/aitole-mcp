@@ -21,6 +21,8 @@ function startMockApi() {
       res.setHeader('Content-Type', 'application/json');
       if (req.method === 'POST' && req.url === '/v2/qr') {
         res.end(JSON.stringify({ ...OP, amount: body.amount }));
+      } else if (req.method === 'PATCH' && req.url === '/v2/payment-links/pl_1') {
+        res.end(JSON.stringify({ id: 'pl_1', status: body.status }));
       } else {
         res.statusCode = 404;
         res.end(JSON.stringify({ error: { code: 'not_found', message: 'Not found', category: 'permanent', request_id: 'req_mock' } }));
@@ -53,7 +55,7 @@ test('stdio: tools/list and create_qr against a local mock API', async () => {
   try {
     await client.connect(transport);
     const { tools } = await client.listTools();
-    assert.ok(tools.length >= 15);
+    assert.equal(tools.length, 24);
     assert.ok(tools.some((t) => t.name === 'create_qr'));
 
     const res = await client.callTool({
@@ -69,6 +71,17 @@ test('stdio: tools/list and create_qr against a local mock API', async () => {
     assert.equal(req.headers['x-api-key'], TEST_KEY);
     assert.equal(req.headers['idempotency-key'], 'mcp-qr-smoke-1');
     assert.deepEqual(req.body, { amount: 5000, comment: 'Smoke' });
+
+    const patched = await client.callTool({
+      name: 'update_payment_link',
+      arguments: { payment_link_id: 'pl_1', status: 'disabled' },
+    });
+    assert.equal(patched.isError, undefined);
+    assert.equal(JSON.parse(patched.content[0].text).status, 'disabled');
+    const patchReq = api.requests.find((r) => r.method === 'PATCH');
+    assert.equal(patchReq.url, '/v2/payment-links/pl_1');
+    assert.equal(patchReq.headers['content-type'], 'application/json');
+    assert.deepEqual(patchReq.body, { status: 'disabled' });
 
     const missing = await client.callTool({ name: 'get_operation', arguments: { operation_id: 'nope' } });
     assert.equal(missing.isError, true);

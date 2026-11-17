@@ -48,7 +48,7 @@ export function idempotencyKeyFor(tool, given) {
  */
 export function createClient({ apiKey, baseUrl, fetch: fetchImpl = globalThis.fetch }) {
   /**
-   * @param {string} method
+   * @param {'GET' | 'POST' | 'PATCH'} method
    * @param {string} path
    * @param {{ body?: unknown, query?: Record<string, unknown>, idempotencyKey?: string }} [opts]
    */

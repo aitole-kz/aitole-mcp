@@ -230,3 +230,117 @@ test('the API key never appears in tool results, even if the server echoes it', 
   assert.match(all, /category: auth/);
   await close();
 });
+
+test('server has 24 tools; update tools are non-destructive and idempotent', async () => {
+  const { client, close } = await connect();
+  const { tools } = await client.listTools();
+  assert.equal(tools.length, 24);
+  const byName = Object.fromEntries(tools.map((t) => [t.name, t]));
+  for (const name of ['update_payment_link', 'update_subscription', 'pause_subscription', 'resume_subscription']) {
+    assert.equal(byName[name].annotations.destructiveHint, false, name);
+    assert.equal(byName[name].annotations.idempotentHint, true, name);
+  }
+  for (const name of ['account_status', 'get_payment_link', 'get_subscription', 'list_subscription_invoices']) {
+    assert.equal(byName[name].annotations.readOnlyHint, true, name);
+  }
+  await close();
+});
+
+test('account_status calls GET /v2/account; sandbox without Kaspi explains how to connect a cashier', async () => {
+  const fetch = mockFetch(() => ({ body: { key_mode: 'test', plan: { code: 'free' }, kaspi: { connected: false, connections: [] } } }));
+  const { client, close } = await connect({ fetch });
+  const res = await client.callTool({ name: 'account_status', arguments: {} });
+  assert.equal(fetch.calls[0].url, `${BASE}/v2/account`);
+  assert.equal(fetch.calls[0].init.method, 'GET');
+  const text = texts(res).join('\n');
+  assert.match(text, /SANDBOX/);
+  assert.match(text, /Кассир/);
+  assert.match(text, /never ask for their Kaspi password or SMS code/);
+  assert.match(text, /AITOLE_API_KEY/);
+  await close();
+});
+
+test('account_status with a live key warns about real money, no Kaspi steps', async () => {
+  const fetch = mockFetch(() => ({ body: { key_mode: 'live', kaspi: { connected: true, connections: [] } } }));
+  const { client, close } = await connect({ apiKey: LIVE_KEY, fetch });
+  const text = texts(await client.callTool({ name: 'account_status', arguments: {} })).join('\n');
+  assert.match(text, /LIVE/);
+  assert.doesNotMatch(text, /Профиль компании/);
+  await close();
+});
+
+test('get_payment_link, get_subscription and list_subscription_invoices read one record by id', async () => {
+  const fetch = mockFetch(() => ({ body: { id: 'x' } }));
+  const { client, close } = await connect({ fetch });
+  await client.callTool({ name: 'get_payment_link', arguments: { payment_link_id: 'pl/1' } });
+  await client.callTool({ name: 'get_subscription', arguments: { subscription_id: 'sub_1' } });
+  await client.callTool({ name: 'list_subscription_invoices', arguments: { subscription_id: 'sub_1' } });
+  assert.deepEqual(
+    fetch.calls.map((c) => [c.init.method, c.url.slice(BASE.length)]),
+    [
+      ['GET', '/v2/payment-links/pl%2F1'],
+      ['GET', '/v2/subscriptions/sub_1'],
+      ['GET', '/v2/subscriptions/sub_1/invoices'],
+    ],
+  );
+  for (const c of fetch.calls) assert.equal(c.init.body, undefined);
+  await close();
+});
+
+test('update_payment_link sends PATCH with only the given fields and can disable the link', async () => {
+  const fetch = mockFetch(() => ({ body: { id: 'pl_1', status: 'disabled' } }));
+  const { client, close } = await connect({ fetch });
+  const res = await client.callTool({ name: 'update_payment_link', arguments: { payment_link_id: 'pl_1', status: 'disabled' } });
+  assert.equal(res.isError, undefined);
+  const [call] = fetch.calls;
+  assert.equal(call.init.method, 'PATCH');
+  assert.equal(call.url, `${BASE}/v2/payment-links/pl_1`);
+  assert.deepEqual(call.body, { status: 'disabled' });
+  assert.equal(call.headers['Content-Type'], 'application/json');
+  assert.equal(call.headers['Idempotency-Key'], undefined);
+  await close();
+});
+
+test('update_subscription sends PATCH; with a live key the result carries the LIVE note', async () => {
+  const fetch = mockFetch(() => ({ body: { id: 'sub_1' } }));
+  const { client, close } = await connect({ apiKey: LIVE_KEY, fetch });
+  const res = await client.callTool({
+    name: 'update_subscription',
+    arguments: { subscription_id: 'sub_1', amount: 7000, billing_time: '10:00' },
+  });
+  const [call] = fetch.calls;
+  assert.equal(call.init.method, 'PATCH');
+  assert.equal(call.url, `${BASE}/v2/subscriptions/sub_1`);
+  assert.deepEqual(call.body, { amount: 7000, billing_time: '10:00' });
+  assert.ok(texts(res).includes(LIVE_NOTE));
+  await close();
+});
+
+test('pause_subscription and resume_subscription are idempotent by key', async () => {
+  const fetch = mockFetch(() => ({ body: { id: 'sub_1' } }));
+  const { client, close } = await connect({ fetch });
+  await client.callTool({ name: 'pause_subscription', arguments: { subscription_id: 'sub_1', idempotency_key: 'p1' } });
+  await client.callTool({ name: 'resume_subscription', arguments: { subscription_id: 'sub_1' } });
+  const [pause, resume] = fetch.calls;
+  assert.equal(pause.init.method, 'POST');
+  assert.equal(pause.url, `${BASE}/v2/subscriptions/sub_1/pause`);
+  assert.equal(pause.headers['Idempotency-Key'], 'mcp-subscription-pause-p1');
+  assert.equal(resume.init.method, 'POST');
+  assert.equal(resume.url, `${BASE}/v2/subscriptions/sub_1/resume`);
+  assert.match(resume.headers['Idempotency-Key'], /^mcp-subscription-resume-/);
+  assert.match(resume.headers['Idempotency-Key'], UUID);
+  await close();
+});
+
+test('an empty update is refused before any request', async () => {
+  const fetch = mockFetch();
+  const { client, close } = await connect({ fetch });
+  const link = await client.callTool({ name: 'update_payment_link', arguments: { payment_link_id: 'pl_1' } });
+  assert.equal(link.isError, true);
+  assert.match(texts(link)[0], /Nothing to change: pass at least one of title, amount/);
+  const sub = await client.callTool({ name: 'update_subscription', arguments: { subscription_id: 'sub_1' } });
+  assert.equal(sub.isError, true);
+  assert.match(texts(sub)[0], /Nothing to change: pass at least one of amount, description/);
+  assert.equal(fetch.calls.length, 0);
+  await close();
+});
